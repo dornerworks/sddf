@@ -12,5 +12,5 @@ edition = "2024"
 license = "BSD-2-Clause"
 
 [dependencies]
-sdmmc = { git = "https://github.com/dornerworks/zynqmp_hal.git", branch = "rust-mmc-zynqmp" }
-zynqmp_hal = { git = "https://github.com/dornerworks/zynqmp_hal.git", branch = "rust-mmc-zynqmp" }
+sdmmc = { path = "/home/tylerdoiron/Sandbox/dornerworks/zynqmp_hal/crates/sdmmc" }
+zynqmp_hal = { path = "/home/tylerdoiron/Sandbox/dornerworks/zynqmp_hal/crates/zynqmp_hal" }

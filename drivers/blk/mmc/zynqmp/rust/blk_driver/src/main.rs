@@ -11,7 +11,7 @@ mod config;
 mod timer;
 
 use log::{debug, warn};
-use blk_driver_core::{CardInfo, Driver, DriverStatus, IoError, Op, Outcome, Request};
+use blk_driver_core::{CardInfo, DmaRegion, Driver, DriverStatus, IoError, Op, Outcome, Request};
 use sel4_microkit::{protection_domain, Channel, ChannelSet, Handler, Infallible};
 use sel4_sddf_blkqueue::{BLK_TRANSFER_SIZE, BlkQueueHandle, BlkReq, BlkReqCode, BlkResp, BlkRespStatus, StorageInfo};
 
@@ -54,6 +54,17 @@ fn init() -> HandlerImpl {
         StorageInfo::from_vaddr(blk_config.virt.storage_info.vaddr.cast())
     };
 
+    let adma_table = if device_resources.num_regions >= 2 {
+        let table = device_resources.regions[1];
+        Some(DmaRegion {
+            vaddr: table.region.vaddr.cast(),
+            phys_addr: table.io_addr as u64,
+            size: table.region.size as usize,
+        })
+    } else {
+        None
+    };
+
     let timer = if unsafe { sddf_sys::timer_config_check_magic((&raw mut timer_config).cast()) } {
         Some(SddfTimer::new(Channel::new(timer_config.driver_id.into())))
     } else {
@@ -67,7 +78,7 @@ fn init() -> HandlerImpl {
     };
 
     let driver = unsafe {
-        Driver::new(device_resources.regions[0].region.vaddr.cast(), timer)
+        Driver::new(device_resources.regions[0].region.vaddr.cast(), adma_table, timer)
     }.ok();
 
     let mut handler = HandlerImpl {
@@ -80,6 +91,10 @@ fn init() -> HandlerImpl {
         driver,
         inflight: None,
     };
+
+    if let Some(driver) = handler.driver.as_ref() {
+        debug!("DMA Mode: {:?}", driver.dma_mode());
+    }
 
     if handler.driver.is_none() {
         handler.publish_storage_info(None);

@@ -10,6 +10,10 @@
                 "perms": "rw",
                 "size": 4096,
                 "dt_index": 0
+            },
+            {
+                "name": "adma_table",
+                "size": 8192
             }
         ],
         "irqs": [

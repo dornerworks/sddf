@@ -11,14 +11,14 @@ use core::time::Duration;
 
 use sdmmc::{CardStatus, Command, Csd, IfCond, Ocr, PublishedRca};
 pub use sdmmc::SECTOR_SIZE;
+pub use zynqmp_hal::sdhci::DmaMode;
+use zynqmp_hal::sdhci::adma::DescriptorTable;
 use zynqmp_hal::sdhci::{DataTransfer, Device, HostError, ErrorFlags, Events, Ready, Reset};
 
 /// [SD-PHY] 4.2, Card Identification Mode, and 4.2.1, Card Reset
 pub const IDENTIFICATION_CLOCK_HZ: u32 = 400_000;
 /// [SD-PHY] 2, System Features, and 4.3, Data Transfer Mode
 pub const DEFAULT_SPEED_CLOCK_HZ: u32 = 25_000_000;
-/// [SD-HOST] 2.2.3, Block Count Register
-pub const MAX_CHUNK_SECTORS: u32 = (u16::MAX as u32) & !7;
 
 /// [SD-PHY] 6.4.1.1, Power Up Time of Card
 const POWER_UP_DELAY: Duration = Duration::from_millis(2);
@@ -116,6 +116,13 @@ impl From<HostError> for CommandError {
     fn from(err: HostError) -> Self {
         CommandError::Controller(err)
     }
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct DmaRegion {
+    pub vaddr: *mut (),
+    pub phys_addr: u64,
+    pub size: usize,
 }
 
 pub trait Timer {
@@ -241,6 +248,7 @@ struct DriverState {
 pub struct Driver<T: Timer> {
     dev: Device<Ready>,
     base_clock_hz: u32,
+    max_chunk_sectors: u32,
     sdma_next: u32,
     events: Events,
     status: DriverStatus,
@@ -250,11 +258,24 @@ pub struct Driver<T: Timer> {
 }
 
 impl<T: Timer> Driver<T> {
-    pub unsafe fn new(regs: *mut (), timer: Option<T>) -> Result<Self, InitError> {
+    pub unsafe fn new(regs: *mut (), adma_table: Option<DmaRegion>, timer: Option<T>) -> Result<Self, InitError> {
+        let adma_table = match adma_table {
+            Some(region) => {
+                let adma_table = unsafe { DescriptorTable::new(region.vaddr, region.phys_addr, region.size) }
+                    .map_err(HostError::Adma)?;
+                Some(adma_table)
+            },
+            None => {
+                None
+            },
+        };
+
         let dev: Device<Reset> = unsafe { Device::new(regs.cast()) };
-        let dev = dev.init()?;
+        let dev = dev.init(adma_table)?;
+        
         let mut driver = Self {
             base_clock_hz: dev.base_clock_hz(),
+            max_chunk_sectors: u32::from(dev.max_blocks()) & !7,
             dev,
             sdma_next: 0,
             events: Events::default(),
@@ -270,9 +291,13 @@ impl<T: Timer> Driver<T> {
 
         Ok(driver)
     }
-
+    
     pub fn status(&self) -> DriverStatus {
         self.status
+    }
+
+    pub fn dma_mode(&self) -> DmaMode {
+        self.dev.dma_mode()
     }
 
     pub fn submit_request(&mut self, req: Request) -> Result<(), IoError> {
@@ -581,7 +606,7 @@ impl<T: Timer> Driver<T> {
         loop {
             match self.state.data_transfer {
                 DataState::Init => {
-                    transfer.chunk = (transfer.req.sectors - transfer.done).min(MAX_CHUNK_SECTORS);
+                    transfer.chunk = (transfer.req.sectors - transfer.done).min(self.max_chunk_sectors);
 
                     self.state.data_transfer = DataState::Send;
                 },
