@@ -6,6 +6,7 @@
 # Set up variables for zcu102
 # Should be included _before_ toolchain makefile.
 PLATFORM := zynqmp
+BLK_DRIV_DIR := mmc/${PLATFORM}
 # I2C_DRIV_DIR := ${PLATFORM}
 NET_DRIV_DIR := zynqmp-gem
 ETH_DRIV := eth_driver_znyqmp_gem.elf
