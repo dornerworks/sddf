@@ -9,6 +9,7 @@
 
 mod config;
 
+use log::debug;
 use blk_driver_core::{CardInfo, Driver, DriverStatus, IoError, Op, Outcome, Request};
 use sel4_microkit::{protection_domain, Channel, ChannelSet, Handler, Infallible};
 use sel4_sddf_blkqueue::{BLK_TRANSFER_SIZE, BlkQueueHandle, BlkReq, BlkReqCode, BlkResp, BlkRespStatus, StorageInfo};
@@ -21,6 +22,8 @@ const SECTORS_PER_BLOCK: u64 = BLK_TRANSFER_SIZE as u64 / SECTOR_SIZE;
 #[protection_domain]
 fn init() -> HandlerImpl {
     config::log::LOGGER.set().unwrap();
+
+    debug!("Running eMMC driver!");
 
     let mut blk = unsafe { BLK_DRIVER_CONFIG };
     let mut dev = unsafe { DEVICE_RESOURCES };
