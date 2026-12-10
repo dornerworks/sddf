@@ -7,6 +7,7 @@
 #![no_std]
 
 use core::task::{Poll, ready};
+use core::time::Duration;
 
 use sdmmc::{CardStatus, Command, Csd, IfCond, Ocr, PublishedRca};
 pub use sdmmc::SECTOR_SIZE;
@@ -20,10 +21,14 @@ pub const DEFAULT_SPEED_CLOCK_HZ: u32 = 25_000_000;
 pub const MAX_CHUNK_SECTORS: u32 = (u16::MAX as u32) & !7;
 
 /// [SD-PHY] 6.4.1.1, Power Up Time of Card
-/// Estimated, not measured: remove this after adding timer driver.
+const POWER_UP_DELAY: Duration = Duration::from_millis(2);
+/// [SD-PHY] 4.2.3, Card Initialization and Identification Process
+const OP_COND_TIMEOUT: Duration = Duration::from_secs(1);
+const OP_COND_RETRY_DELAY: Duration = Duration::from_millis(10);
+/// Estimated, not measured. Fall back on this if no timer is provided.
 const POWER_UP_CMD0_COUNT: u32 = 10;
 /// [SD-PHY] 4.2.3, Card Initialization and Identification Process
-/// Estimated, not measured: remove this after adding timer driver.
+/// Estimated, not measured. Fall back on this if no timer is provided.
 const MAX_OP_COND_ATTEMPTS: u32 = 4000;
 /// [SD-PHY] 4.3.13, Table 4-18
 const IF_COND_CHECK_PATTERN: u8 = 0xAA;
@@ -113,6 +118,23 @@ impl From<HostError> for CommandError {
     }
 }
 
+pub trait Timer {
+    fn now(&self) -> Duration;
+    fn set_timeout(&mut self, duration: Duration);
+}
+
+pub enum NoTimer {}
+
+impl Timer for NoTimer {
+    fn now(&self) -> Duration {
+        match *self{}
+    }
+
+    fn set_timeout(&mut self, _duration: Duration) {
+        match *self {}
+    }
+}
+
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Op {
     Read,
@@ -163,6 +185,7 @@ struct CommandStates {
 enum InitState {
     #[default]
     Reset,
+    PowerUp,
     CardIdent,
     BusWidth,
     BlockLength,
@@ -206,13 +229,16 @@ struct DriverState {
     command: CommandStates,
     init: InitState,
     card_ident: CardIdentState,
+    wait_until: Option<Duration>,
     go_idle_count: u32,
+    op_cond_start: Option<Duration>,
     op_cond_attempts: u32,
+    op_cond_retry: bool,
     data_transfer: DataState,
     request: Option<Transfer>,
 }
 
-pub struct Driver {
+pub struct Driver<T: Timer> {
     dev: Device<Ready>,
     base_clock_hz: u32,
     sdma_next: u32,
@@ -220,10 +246,11 @@ pub struct Driver {
     status: DriverStatus,
     state: DriverState,
     card_info: CardInfo,
+    timer: Option<T>,
 }
 
-impl Driver {
-    pub unsafe fn new(regs: *mut ()) -> Result<Self, InitError> {
+impl<T: Timer> Driver<T> {
+    pub unsafe fn new(regs: *mut (), timer: Option<T>) -> Result<Self, InitError> {
         let dev: Device<Reset> = unsafe { Device::new(regs.cast()) };
         let dev = dev.init()?;
         let mut driver = Self {
@@ -234,6 +261,7 @@ impl Driver {
             status: DriverStatus::Bringup,
             state: DriverState::default(),
             card_info: CardInfo::default(),
+            timer,
         };
 
         if let Some(Outcome::InitFailed(err)) = driver.do_bringup() {
@@ -266,6 +294,10 @@ impl Driver {
         Ok(())
     }
 
+    pub fn handle_timeout(&mut self) -> Option<Outcome> {
+        self.resume()
+    }
+
     /// [SD-HOST] 3.7.2.2, Using SDMA
     pub fn handle_interrupt(&mut self) -> Option<Outcome> {
         let events = self.dev.collect_events();
@@ -279,6 +311,10 @@ impl Driver {
         self.events.transfer_complete |= events.transfer_complete;
         self.events.error = self.events.error.or(events.error);
 
+        self.resume()
+    }
+
+    fn resume(&mut self) -> Option<Outcome> {
         match self.status {
             DriverStatus::Bringup => self.do_bringup(),
             DriverStatus::Active => self.handle_request(),
@@ -347,6 +383,11 @@ impl Driver {
                     self.dev.set_bus_width(1);
                     self.dev.enable_signals();
 
+                    self.state.init = InitState::PowerUp;
+                },
+                InitState::PowerUp => {
+                    ready!(self.wait(POWER_UP_DELAY));
+
                     self.state.init = InitState::CardIdent;
                 },
                 InitState::CardIdent => {
@@ -387,14 +428,14 @@ impl Driver {
         loop {
             match self.state.card_ident {
                 CardIdentState::Init => {
-                    // The extra CMD0s stand in for the power-up delay until the driver has a timer.
+                    let count = if self.timer.is_some() { 1 } else { POWER_UP_CMD0_COUNT };
                     loop {
                         let result = ready!(self.send_command(Command::CMD0_GO_IDLE_STATE, None));
                         self.state.command = CommandStates::default();
                         result?;
 
                         self.state.go_idle_count += 1;
-                        if self.state.go_idle_count >= POWER_UP_CMD0_COUNT {
+                        if self.state.go_idle_count >= count {
                             break;
                         }
                     }
@@ -431,7 +472,16 @@ impl Driver {
                     self.state.card_ident = CardIdentState::OpCond;
                 },
                 CardIdentState::OpCond => {
+                    if let (Some(timer), None) = (&self.timer, self.state.op_cond_start) {
+                        self.state.op_cond_start = Some(timer.now());
+                    }
+
                     let ocr = loop {
+                        if self.state.op_cond_retry {
+                            ready!(self.wait(OP_COND_RETRY_DELAY));
+                            self.state.op_cond_retry = false;
+                        }
+                        
                         let result = ready!(self.send_command(Command::ACMD41_SD_SEND_OP_COND, None));
                         self.state.command = CommandStates::default();
                         result?;
@@ -441,11 +491,26 @@ impl Driver {
                             break ocr;
                         }
 
+                        let timed_out = match (&self.timer, self.state.op_cond_start) {
+                            (Some(timer), Some(start)) => {
+                                timer.now().saturating_sub(start) > OP_COND_TIMEOUT
+                            },
+                            _ => {
+                                self.state.op_cond_attempts += 1;
+                                self.state.op_cond_attempts >= MAX_OP_COND_ATTEMPTS
+                            },
+                        };
+                        if timed_out {
+                            return Poll::Ready(Err(InitError::OpCondTimeout));
+                        }
+                        self.state.op_cond_retry = true;
+
                         self.state.op_cond_attempts += 1;
                         if self.state.op_cond_attempts >= MAX_OP_COND_ATTEMPTS {
                             return Poll::Ready(Err(InitError::OpCondTimeout));
                         }
                     };
+                    self.state.op_cond_start = None;
                     self.card_info.high_capacity = ocr.is_high_capacity();
 
                     self.state.card_ident = CardIdentState::SendCID;
@@ -494,6 +559,22 @@ impl Driver {
                 },
             }
         }
+    }
+
+    fn wait(&mut self, delay: Duration) -> Poll<()> {
+        let Some(timer) = self.timer.as_mut() else {
+            return Poll::Ready(());
+        };
+
+        let now = timer.now();
+        let deadline = *self.state.wait_until.get_or_insert(now + delay);
+        if now >= deadline {
+            self.state.wait_until = None;
+            return Poll::Ready(());
+        }
+
+        timer.set_timeout(deadline - now);
+        Poll::Pending
     }
 
     fn transfer_blocks(&mut self, transfer: &mut Transfer) -> Poll<Result<(), IoError>> {

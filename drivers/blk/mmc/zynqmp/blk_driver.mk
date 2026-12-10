@@ -12,6 +12,7 @@
 ZYNQMP_BLK_DRIVER ?= rust
 
 BLK_DRIVER_DIR := $(realpath $(dir $(lastword $(MAKEFILE_LIST))))
+BLK_NEED_TIMER = 1
 
 ifeq ($(ZYNQMP_BLK_DRIVER),rust)
 
@@ -53,12 +54,17 @@ blk_driver_cargo:
 			--manifest-path ${BLK_DRIVER_DIR}/rust/blk_driver/Cargo.toml
 ifeq ($(BLK_CARGO_DOC),1)
 	SEL4_INCLUDE_DIRS=$(abspath ${BOARD_DIR}/include) \
+	SDDF_INCLUDE_DIRS=$(BLK_SDDF_INCLUDE_DIRS) \
+	CC_$(BLK_CARGO_TARGET_ENV)="$(CC)" \
+	AR_$(BLK_CARGO_TARGET_ENV)="$(AR)" \
+	CFLAGS_$(BLK_CARGO_TARGET_ENV)="$(BLK_SDDF_SYS_CFLAGS)" \
 		cargo doc \
-			--config $(abspath ${BLK_CARGO_CONFIG}) \
+			--target $(abspath $(BLK_CARGO_TARGET_SPEC)) \
 			-Z json-target-spec \
 			-Z build-std=core,alloc,compiler_builtins \
 			-Z build-std-features=compiler-builtins-mem \
-			--target-dir ${BLK_CARGO_DOC_DIR} \
+			-Z unstable-options \
+			--target-dir ${BLK_CARGO_TARGET_DIR} \
 			--manifest-path ${BLK_DRIVER_DIR}/rust/blk_driver/Cargo.toml \
 			--open
 endif

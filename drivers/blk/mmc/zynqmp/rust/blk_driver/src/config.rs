@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
 
-use sddf_sys::{blk_driver_config_t, device_resources_t};
+use sddf_sys::{blk_driver_config_t, device_resources_t, timer_client_config_t};
 
 pub mod log {
     use core::fmt;
@@ -33,3 +33,7 @@ pub static mut BLK_DRIVER_CONFIG: blk_driver_config_t = unsafe { core::mem::zero
 #[unsafe(no_mangle)]
 #[unsafe(link_section = ".device_resources")]
 pub static mut DEVICE_RESOURCES: device_resources_t = unsafe { core::mem::zeroed() };
+
+#[unsafe(no_mangle)]
+#[unsafe(link_section = ".timer_client_config")]
+pub static mut TIMER_CLIENT_CONFIG: timer_client_config_t = unsafe { core::mem::zeroed() };
