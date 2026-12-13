@@ -1,0 +1,16 @@
+#
+# Copyright 2026, DornerWorks
+#
+# SPDX-License-Identifier: BSD-2-Clause
+#
+
+[package]
+name = "blk-driver-core"
+version = "99.99.99"
+authors = ["Tyler Doiron <tyler.doiron@dornerworks.com>"]
+edition = "2024"
+license = "BSD-2-Clause"
+
+[dependencies]
+sdmmc = { git = "https://github.com/dornerworks/zynqmp_hal.git", branch = "rust-mmc-zynqmp" }
+zynqmp_hal = { git = "https://github.com/dornerworks/zynqmp_hal.git", branch = "rust-mmc-zynqmp" }

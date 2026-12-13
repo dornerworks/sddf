@@ -1,0 +1,20 @@
+#
+# Copyright 2026, DornerWorks
+#
+# SPDX-License-Identifier: BSD-2-Clause
+#
+
+[package]
+name = "blk_driver_zynqmp"
+version = "99.99.99"
+authors = ["Tyler Doiron <tyler.doiron@dornerworks.com>"]
+edition = "2024"
+license = "BSD-2-Clause"
+
+[dependencies]
+log = "0.4.17"
+sel4-logging = { git = "https://github.com/seL4/rust-sel4", tag = "v3.0.0" }
+sel4-microkit = { git = "https://github.com/seL4/rust-sel4", tag = "v3.0.0", default-features = false }
+sel4-sddf-blkqueue = { git = "https://github.com/dornerworks/sel4-sddf-blkqueue.git", branch = "rust-mmc-zynqmp" }
+sddf-sys = { git = "https://github.com/seL4/rust-sel4", tag = "v3.0.0" }
+blk-driver-core = { path = "core" }

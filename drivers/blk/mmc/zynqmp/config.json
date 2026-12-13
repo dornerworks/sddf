@@ -1,0 +1,21 @@
+{
+    "compatible": [
+        "xlnx,zynqmp-8.9a",
+        "arasan,sdhci-8.9a"
+    ],
+    "resources": {
+        "regions": [
+            {
+                "name": "regs",
+                "perms": "rw",
+                "size": 4096,
+                "dt_index": 0
+            }
+        ],
+        "irqs": [
+            {
+                "dt_index": 0
+            }
+        ]
+    }
+}

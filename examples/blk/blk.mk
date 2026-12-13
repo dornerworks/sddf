@@ -49,6 +49,7 @@ SYSTEM_FILE := blk.system
 SUPPORTED_BOARDS := qemu_virt_aarch64 \
 		    qemu_virt_riscv64 \
 		    maaxboard \
+			zcu102 \
 			x86_64_generic
 
 TOP := ${SDDF}/examples/blk

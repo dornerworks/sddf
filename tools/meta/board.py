@@ -201,6 +201,8 @@ BOARDS: List[Board] = [
         timer="axi/timer@ff140000",
         serial="axi/serial@ff000000",
         ethernet="axi/ethernet@ff0e0000",
+        blk="axi/mmc@ff170000",
+        partition=1,
     ),
     Board(
         name="x86_64_generic",

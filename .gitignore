@@ -3,11 +3,13 @@
 
 build/
 target/
+*.log
 *.zip
 *.tar.gz
 *.tar
 *.o
 *.elf
+*.img
 *.depend
 .DS_Store
 .vscode
@@ -24,3 +26,5 @@ venv/
 __pycache__
 .*.sw*
 *.dtb
+*.pcap
+Cargo.lock
